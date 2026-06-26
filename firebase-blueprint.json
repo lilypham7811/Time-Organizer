@@ -1,0 +1,26 @@
+{
+  "entities": {
+    "User": {
+      "title": "User Data",
+      "description": "User specific schedule and completion items for real-time cloud sync",
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "description": "The scheduled items for the user's schedule"
+        },
+        "completion": {
+          "type": "object",
+          "description": "The completion records for scheduled items"
+        }
+      },
+      "required": ["items", "completion"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "User specific schedules and completions sync document"
+    }
+  }
+}

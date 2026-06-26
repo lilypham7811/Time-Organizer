@@ -13,8 +13,12 @@ import { motion, AnimatePresence } from 'motion/react';
 import DailySchedule from './components/DailySchedule';
 import WeeklyStats from './components/WeeklyStats';
 import PWAInstallGuide from './components/PWAInstallGuide';
+import CloudSyncPanel from './components/CloudSyncPanel';
 import { ScheduledItem, CompletionRecord } from './types';
 import { getTodayDateString, getWeekDates, addDays } from './utils/dateUtils';
+import { auth, db } from './lib/firebase';
+import { onAuthStateChanged } from 'firebase/auth';
+import { doc, onSnapshot, setDoc, getDoc, getDocFromServer } from 'firebase/firestore';
 
 export default function App() {
   const todayStr = getTodayDateString();
@@ -22,147 +26,234 @@ export default function App() {
   const [items, setItems] = useState<ScheduledItem[]>([]);
   const [completion, setCompletion] = useState<CompletionRecord>({});
   const [activeTab, setActiveTab] = useState<'daily' | 'weekly'>('daily');
+  const [isSyncing, setIsSyncing] = useState<boolean>(false);
 
-  // Load state and populate defaults matching the mockups if local storage is empty
+  // 1. Firebase Firestore Connection Validation (Mandatory Constraint)
   useEffect(() => {
-    const cachedItems = localStorage.getItem('schedule_items_v2');
-    const cachedCompletion = localStorage.getItem('schedule_completion_v2');
-
-    if (cachedItems && cachedCompletion) {
-      const parsedItems = JSON.parse(cachedItems) as ScheduledItem[];
-      let migrated = false;
-      const updatedItems = parsedItems.map(item => {
-        if (item.title === 'Doing Exercise' && item.category !== 'Health') {
-          migrated = true;
-          return { ...item, category: 'Health' as const };
+    async function testConnection() {
+      try {
+        await getDocFromServer(doc(db, 'test', 'connection'));
+        console.log("Firebase Connection Verified Successfully.");
+      } catch (error) {
+        if (error instanceof Error && error.message.includes('the client is offline')) {
+          console.error("Please check your Firebase configuration.");
         }
-        return item;
-      });
-      setItems(updatedItems);
-      if (migrated) {
-        localStorage.setItem('schedule_items_v2', JSON.stringify(updatedItems));
       }
-      setCompletion(JSON.parse(cachedCompletion));
-    } else {
-      // Setup dynamic dates for the current week to match the mockup exactly
-      const currentWeekDates = getWeekDates(todayStr);
-      const monDate = currentWeekDates[0]; // Monday
-      const tueDate = currentWeekDates[1]; // Tuesday
-      const wedDate = currentWeekDates[2]; // Wednesday
-      const thuDate = currentWeekDates[3]; // Thursday
-      const friDate = currentWeekDates[4]; // Friday
-      const satDate = currentWeekDates[5]; // Saturday
-      const sunDate = currentWeekDates[6]; // Sunday
-
-      // Default items from the mockups
-      const defaultItems: ScheduledItem[] = [
-        {
-          id: 'item-1',
-          title: 'Detailing Work',
-          category: 'Working',
-          date: monDate,
-          startTime: '09:00',
-          endTime: '10:00',
-          isRecurring: true,
-          recurringPattern: 'daily'
-        },
-        {
-          id: 'item-2',
-          title: 'Learn AI',
-          category: 'Learning',
-          date: wedDate,
-          startTime: '11:00',
-          endTime: '11:30',
-          isRecurring: true,
-          recurringPattern: 'weekly'
-        },
-        {
-          id: 'item-3',
-          title: 'Scroll Facebook',
-          category: 'Entertainment',
-          date: thuDate,
-          startTime: '14:45',
-          endTime: '15:30',
-          isRecurring: false,
-          recurringPattern: 'none'
-        },
-        {
-          id: 'item-4',
-          title: 'Reading Books',
-          category: 'Learning',
-          date: wedDate,
-          startTime: '20:00',
-          endTime: '22:00',
-          isRecurring: true,
-          recurringPattern: 'weekly'
-        },
-        {
-          id: 'item-5',
-          title: 'Doing Exercise',
-          category: 'Health',
-          date: wedDate,
-          startTime: '17:00',
-          endTime: '17:45',
-          isRecurring: true,
-          recurringPattern: 'weekly'
-        },
-        {
-          id: 'item-6',
-          title: 'Tekla API',
-          category: 'Working',
-          date: wedDate,
-          startTime: '20:41',
-          endTime: '21:15',
-          isRecurring: true,
-          recurringPattern: 'weekly'
-        }
-      ];
-
-      // Default completions matching the green checkmarks in Image 2
-      // completed Wed (wedDate) and Thu (thuDate) for most items, and Fri (friDate) for Facebook
-      const defaultCompletions: CompletionRecord = {
-        'item-1': {
-          [wedDate]: true,
-          [thuDate]: true,
-        },
-        'item-2': {
-          [wedDate]: true,
-          [thuDate]: true,
-        },
-        'item-3': {
-          [thuDate]: true,
-          [friDate]: true,
-        },
-        'item-4': {
-          [wedDate]: true,
-          [thuDate]: true,
-        },
-        'item-5': {
-          [wedDate]: true,
-          [thuDate]: true,
-        },
-        'item-6': {
-          [wedDate]: true,
-          [thuDate]: true,
-        }
-      };
-
-      setItems(defaultItems);
-      setCompletion(defaultCompletions);
-      localStorage.setItem('schedule_items_v2', JSON.stringify(defaultItems));
-      localStorage.setItem('schedule_completion_v2', JSON.stringify(defaultCompletions));
     }
+    testConnection();
   }, []);
 
-  // Save to local storage whenever state changes
-  const saveItems = (updatedItems: ScheduledItem[]) => {
-    setItems(updatedItems);
-    localStorage.setItem('schedule_items_v2', JSON.stringify(updatedItems));
-  };
+  // 2. Setup Firebase Real-Time Synchronization Listener
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+      if (currentUser) {
+        setIsSyncing(true);
+        const userDocRef = doc(db, 'users', currentUser.uid);
 
-  const saveCompletion = (updatedCompletion: CompletionRecord) => {
-    setCompletion(updatedCompletion);
-    localStorage.setItem('schedule_completion_v2', JSON.stringify(updatedCompletion));
+        try {
+          // Check if there is data in Firestore for this user
+          const docSnap = await getDoc(userDocRef);
+          if (!docSnap.exists()) {
+            // Newly signed-up user: publish current local data to Firestore so they don't lose progress
+            const localItems = localStorage.getItem('schedule_items_v2');
+            const localCompletion = localStorage.getItem('schedule_completion_v2');
+            
+            const itemsToUpload = localItems ? JSON.parse(localItems) : items;
+            const completionToUpload = localCompletion ? JSON.parse(localCompletion) : completion;
+
+            await setDoc(userDocRef, {
+              items: itemsToUpload,
+              completion: completionToUpload,
+              updatedAt: new Date().toISOString()
+            });
+          }
+        } catch (err) {
+          console.error("Error doing initial cloud sync check:", err);
+        }
+
+        // Setup the real-time cloud sync listener
+        const unsubDoc = onSnapshot(userDocRef, (snapshot) => {
+          if (snapshot.exists()) {
+            const data = snapshot.data();
+            const remoteItems = data.items || [];
+            const remoteCompletion = data.completion || {};
+
+            // Compare with current local storage to prevent loop updates
+            const currentItemsStr = localStorage.getItem('schedule_items_v2') || '[]';
+            const currentCompletionStr = localStorage.getItem('schedule_completion_v2') || '{}';
+
+            if (JSON.stringify(remoteItems) !== currentItemsStr) {
+              setItems(remoteItems);
+              localStorage.setItem('schedule_items_v2', JSON.stringify(remoteItems));
+            }
+            if (JSON.stringify(remoteCompletion) !== currentCompletionStr) {
+              setCompletion(remoteCompletion);
+              localStorage.setItem('schedule_completion_v2', JSON.stringify(remoteCompletion));
+            }
+          }
+          setIsSyncing(false);
+        }, (error) => {
+          console.error("Firestore subscription sync error:", error);
+          setIsSyncing(false);
+        });
+
+        return () => {
+          unsubDoc();
+        };
+      } else {
+        // Logged out: fallback to local storage
+        setIsSyncing(false);
+        const cachedItems = localStorage.getItem('schedule_items_v2');
+        const cachedCompletion = localStorage.getItem('schedule_completion_v2');
+
+        if (cachedItems && cachedCompletion) {
+          const parsedItems = JSON.parse(cachedItems) as ScheduledItem[];
+          let migrated = false;
+          const updatedItems = parsedItems.map(item => {
+            if (item.title === 'Doing Exercise' && item.category !== 'Health') {
+              migrated = true;
+              return { ...item, category: 'Health' as const };
+            }
+            return item;
+          });
+          setItems(updatedItems);
+          if (migrated) {
+            localStorage.setItem('schedule_items_v2', JSON.stringify(updatedItems));
+          }
+          setCompletion(JSON.parse(cachedCompletion));
+        } else {
+          // Setup dynamic dates for the current week to match the mockup exactly
+          const currentWeekDates = getWeekDates(todayStr);
+          const monDate = currentWeekDates[0]; // Monday
+          const tueDate = currentWeekDates[1]; // Tuesday
+          const wedDate = currentWeekDates[2]; // Wednesday
+          const thuDate = currentWeekDates[3]; // Thursday
+          const friDate = currentWeekDates[4]; // Friday
+          const satDate = currentWeekDates[5]; // Saturday
+          const sunDate = currentWeekDates[6]; // Sunday
+
+          const defaultItems: ScheduledItem[] = [
+            {
+              id: 'item-1',
+              title: 'Detailing Work',
+              category: 'Working',
+              date: monDate,
+              startTime: '09:00',
+              endTime: '10:00',
+              isRecurring: true,
+              recurringPattern: 'daily'
+            },
+            {
+              id: 'item-2',
+              title: 'Learn AI',
+              category: 'Learning',
+              date: wedDate,
+              startTime: '11:00',
+              endTime: '11:30',
+              isRecurring: true,
+              recurringPattern: 'weekly'
+            },
+            {
+              id: 'item-3',
+              title: 'Scroll Facebook',
+              category: 'Entertainment',
+              date: thuDate,
+              startTime: '14:45',
+              endTime: '15:30',
+              isRecurring: false,
+              recurringPattern: 'none'
+            },
+            {
+              id: 'item-4',
+              title: 'Reading Books',
+              category: 'Learning',
+              date: wedDate,
+              startTime: '20:00',
+              endTime: '22:00',
+              isRecurring: true,
+              recurringPattern: 'weekly'
+            },
+            {
+              id: 'item-5',
+              title: 'Doing Exercise',
+              category: 'Health',
+              date: wedDate,
+              startTime: '17:00',
+              endTime: '17:45',
+              isRecurring: true,
+              recurringPattern: 'weekly'
+            },
+            {
+              id: 'item-6',
+              title: 'Tekla API',
+              category: 'Working',
+              date: wedDate,
+              startTime: '20:41',
+              endTime: '21:15',
+              isRecurring: true,
+              recurringPattern: 'weekly'
+            }
+          ];
+
+          const defaultCompletions: CompletionRecord = {
+            'item-1': {
+              [wedDate]: true,
+              [thuDate]: true,
+            },
+            'item-2': {
+              [wedDate]: true,
+              [thuDate]: true,
+            },
+            'item-3': {
+              [thuDate]: true,
+              [friDate]: true,
+            },
+            'item-4': {
+              [wedDate]: true,
+              [thuDate]: true,
+            },
+            'item-5': {
+              [wedDate]: true,
+              [thuDate]: true,
+            },
+            'item-6': {
+              [wedDate]: true,
+              [thuDate]: true,
+            }
+          };
+
+          setItems(defaultItems);
+          setCompletion(defaultCompletions);
+          localStorage.setItem('schedule_items_v2', JSON.stringify(defaultItems));
+          localStorage.setItem('schedule_completion_v2', JSON.stringify(defaultCompletions));
+        }
+      }
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  // 3. Centralized Save and Cloud Sync Handler
+  const syncToCloudAndLocal = async (newItems: ScheduledItem[], newCompletion: CompletionRecord) => {
+    // Optimistic Local UI Updates
+    setItems(newItems);
+    setCompletion(newCompletion);
+    localStorage.setItem('schedule_items_v2', JSON.stringify(newItems));
+    localStorage.setItem('schedule_completion_v2', JSON.stringify(newCompletion));
+
+    // If Authenticated, publish immediately to Cloud Database
+    if (auth.currentUser) {
+      const userDocRef = doc(db, 'users', auth.currentUser.uid);
+      try {
+        await setDoc(userDocRef, {
+          items: newItems,
+          completion: newCompletion,
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
+      } catch (e) {
+        console.error("Failed to sync to Firebase Cloud Sync:", e);
+      }
+    }
   };
 
   // Add Item handler
@@ -172,18 +263,15 @@ export default function App() {
       id: `item-${Date.now()}`
     };
     const updated = [...items, itemWithId];
-    saveItems(updated);
+    syncToCloudAndLocal(updated, completion);
   };
 
   // Delete Item handler
   const handleDeleteItem = (id: string) => {
     const updated = items.filter(item => item.id !== id);
-    saveItems(updated);
-
-    // Also clean up completions
     const updatedCompletion = { ...completion };
     delete updatedCompletion[id];
-    saveCompletion(updatedCompletion);
+    syncToCloudAndLocal(updated, updatedCompletion);
   };
 
   // Delete Activity by Title handler
@@ -194,13 +282,11 @@ export default function App() {
       .map(item => item.id);
 
     const updated = items.filter(item => item.title.toLowerCase().trim() !== titleToMatch);
-    saveItems(updated);
-
     const updatedCompletion = { ...completion };
     matchingIds.forEach(id => {
       delete updatedCompletion[id];
     });
-    saveCompletion(updatedCompletion);
+    syncToCloudAndLocal(updated, updatedCompletion);
   };
 
   // Toggle Completion handler
@@ -216,8 +302,9 @@ export default function App() {
       }
     };
 
-    saveCompletion(updatedCompletion);
+    syncToCloudAndLocal(items, updatedCompletion);
   };
+
 
   // Calculate high-level quick statistics
   const quickStats = useMemo(() => {
@@ -253,7 +340,7 @@ export default function App() {
               <CalendarIcon className="w-5.5 h-5.5" />
             </div>
             <div>
-              <h1 className="text-lg font-bold text-slate-800 tracking-tight font-display">Schedule<span class="text-blue-600">Tracker</span></h1>
+              <h1 className="text-lg font-bold text-slate-800 tracking-tight font-display">Schedule<span className="text-blue-600">Tracker</span></h1>
               <p className="text-[10px] text-slate-400 font-semibold tracking-wider uppercase">PWA Companion</p>
             </div>
           </div>
@@ -290,6 +377,9 @@ export default function App() {
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 md:p-8 flex flex-col gap-6" id="main-content">
         {/* PWA Installation Instructions Banner */}
         <PWAInstallGuide />
+
+        {/* Cloud Synchronization & Account Hub */}
+        <CloudSyncPanel isSyncing={isSyncing} />
 
         {/* Desktop Layout: Side-by-Side Split Grid */}
         <div className="hidden lg:grid lg:grid-cols-12 gap-8 items-start flex-1" id="desktop-grid-layout">

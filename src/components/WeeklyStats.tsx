@@ -213,9 +213,7 @@ export default function WeeklyStats({
             <thead>
               <tr className="bg-slate-50/70 border-b border-slate-100 text-[11px] font-bold text-slate-400 tracking-wider uppercase">
                 <th className="py-4 px-4 font-semibold w-1/4">Activity</th>
-                <th className="w-2.5"></th> {/* blank column/spacing from mockup */}
-                
-                {/* 7 Days Headers */}
+                <th className="w-2.5"></th>
                 {weekDates.map((dateStr, idx) => {
                   const isCurrentSelected = dateStr === selectedDate;
                   return (
@@ -235,7 +233,6 @@ export default function WeeklyStats({
                     </th>
                   );
                 })}
-                
                 <th className="py-4 px-4 text-center font-bold">Total</th>
               </tr>
             </thead>
@@ -284,15 +281,33 @@ export default function WeeklyStats({
                     <React.Fragment key={cat}>
                       {/* Category Header Row */}
                       <tr className={`${styles.rowBg}`} id={`category-header-${cat}`}>
-                        <td colSpan={10} className={`py-3.5 px-4 text-sm sm:text-base font-extrabold ${styles.textColor} tracking-wider uppercase`}>
-                          <div className="flex items-center gap-2">
-                            <span className={`w-2.5 h-2.5 rounded-full ${styles.dotColor} shrink-0`} />
-                            {cat}
+                        <td colSpan={10} className="py-3 px-4">
+                          <div className="flex items-center gap-2.5">
+                            <span className={`w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full ${styles.dotColor} shrink-0`} />
+                            <span className={`text-xs sm:text-sm font-extrabold ${styles.textColor} tracking-wider uppercase`}>
+                              {cat}
+                            </span>
+                            {(() => {
+                              const categoryTotalMinutes = rowsForCategory.reduce((sum, row) => sum + row.totalMinutes, 0);
+                              return categoryTotalMinutes > 0 ? (
+                                <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] sm:text-xs font-extrabold tracking-normal normal-case border ${
+                                  cat === 'Health' ? 'bg-blue-50 text-blue-700 border-blue-100' :
+                                  cat === 'Learning' ? 'bg-emerald-50 text-emerald-700 border-emerald-100' :
+                                  cat === 'Working' ? 'bg-pink-50 text-pink-700 border-pink-100' :
+                                  'bg-orange-50 text-orange-700 border-orange-100'
+                                }`}>
+                                  {formatDuration(categoryTotalMinutes)} total
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] sm:text-xs font-medium tracking-normal normal-case border bg-slate-50 text-slate-400 border-slate-100">
+                                  0m
+                                </span>
+                              );
+                            })()}
                           </div>
                         </td>
                       </tr>
 
-                      {/* Category Items */}
                       {rowsForCategory.length === 0 ? (
                         <tr id={`empty-category-${cat}`}>
                           <td colSpan={10} className="py-3 px-8 text-xs text-slate-400/80 italic">
@@ -307,13 +322,15 @@ export default function WeeklyStats({
                               className="hover:bg-slate-50/40 transition-colors text-sm"
                               id={`stats-row-${cat}-${rowIdx}`}
                             >
-                              {/* Name of Activity */}
-                              <td className="py-3 px-6 font-bold text-slate-800 max-w-[220px] truncate">
+                              <td className="py-3 px-6 font-bold text-slate-800">
                                 <div className="flex items-center justify-between gap-3 min-w-0">
-                                  <span className="truncate" title={row.title}>{row.title}</span>
+                                  <span className="truncate flex-1 min-w-0" title={row.title}>{row.title}</span>
                                   {onDeleteActivityByTitle && (
                                     <button
-                                      onClick={() => onDeleteActivityByTitle(row.title)}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onDeleteActivityByTitle(row.title);
+                                      }}
                                       className="p-1.5 rounded-lg text-slate-300 hover:text-rose-500 hover:bg-rose-50 transition-colors shrink-0 flex items-center justify-center cursor-pointer"
                                       title={`Delete "${row.title}"`}
                                       aria-label={`Delete "${row.title}"`}
@@ -324,10 +341,8 @@ export default function WeeklyStats({
                                 </div>
                               </td>
                               
-                              {/* Blank spacing Column */}
                               <td className="w-2.5"></td>
 
-                              {/* Day cells checkmarks */}
                               {row.daysCompletions.map((day, cellIdx) => {
                                 const isCurrentSelected = day.date === selectedDate;
                                 return (
@@ -348,7 +363,6 @@ export default function WeeklyStats({
                                 );
                               })}
 
-                              {/* Total completed duration */}
                               <td className="py-3.5 px-4 text-center font-bold text-slate-800 bg-slate-50/40">
                                 {row.totalMinutes > 0 ? (
                                   <span className="inline-block bg-blue-50 text-blue-700 px-2 py-0.5 rounded-lg text-xs font-bold border border-blue-100">
