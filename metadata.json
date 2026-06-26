@@ -1,0 +1,6 @@
+{
+  "name": "Schedule Tracker",
+  "description": "A beautiful schedule application featuring a daily task scheduler, category filters, custom date/time pickers, and automated weekly completion statistics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

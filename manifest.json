@@ -1,0 +1,18 @@
+{
+  "short_name": "Schedule",
+  "name": "Schedule Tracker",
+  "description": "Daily & Weekly Schedule Tracker with conflict alerts and completions stats.",
+  "icons": [
+    {
+      "src": "https://cdn-icons-png.flaticon.com/512/3652/3652191.png",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "any maskable"
+    }
+  ],
+  "start_url": "/",
+  "background_color": "#fafbfc",
+  "theme_color": "#8b5cf6",
+  "display": "standalone",
+  "orientation": "portrait"
+}
